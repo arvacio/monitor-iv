@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f766e">
+  <title>Monitor IV</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230f766e' d='M12 2.5s-6.5 7.2-6.5 11.6a6.5 6.5 0 0 0 13 0C18.5 9.7 12 2.5 12 2.5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/estilos.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="marca">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5s-6.5 7.2-6.5 11.6a6.5 6.5 0 0 0 13 0C18.5 9.7 12 2.5 12 2.5z"/></svg>
+      </span>
+      <span class="marca-texto"><b>Monitor IV</b><small>Vigilancia del goteo</small></span>
+    </div>
+    <nav class="pestanas" aria-label="Secciones">
+      <a href="#monitor">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 12 7 12 10 5 14 19 17 12 21 12"/></svg>
+        <span>Monitor</span>
+      </a>
+      <a href="#suero">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5s-6 6.4-6 10.4a6 6 0 0 0 12 0c0-4-6-10.4-6-10.4z"/></svg>
+        <span>Suero</span>
+      </a>
+      <a href="#ajustes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg>
+        <span>Ajustes</span>
+      </a>
+      <a href="#historial">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><polyline points="12 7.5 12 12 15 14"/></svg>
+        <span>Historial</span>
+      </a>
+    </nav>
+    <div class="barra-estado">
+      <span id="insignia-demo" class="insignia" hidden>Simulador</span>
+      <span id="conexion" class="conexion"><i aria-hidden="true"></i><span>Conectando…</span></span>
+    </div>
+  </header>
+
+  <div id="aviso-desconexion" class="banda banda-error" role="alert" hidden>
+    Sin conexión con el monitor. Revisa que la laptop siga encendida y en la misma red.
+  </div>
+  <div id="aviso-fuente" class="banda banda-aviso" hidden></div>
+
+  <main>
+    <!-- ============================================================ MONITOR -->
+    <section id="p-monitor" class="pagina">
+      <div class="rejilla">
+        <div class="columna">
+          <div id="tarjeta-estado" class="estado" data-nivel="espera" aria-live="polite">
+            <div id="estado-titulo" class="estado-titulo">Conectando…</div>
+            <div id="estado-detalle" class="estado-detalle"></div>
+          </div>
+
+          <div class="tarjeta metricas">
+            <div class="metrica">
+              <span class="etq">Ritmo actual</span>
+              <span class="valor" id="m-ritmo">—</span>
+              <span class="unidad">gotas/min, últimas 5 gotas</span>
+            </div>
+            <div class="metrica">
+              <span class="etq">Objetivo</span>
+              <span class="valor" id="m-objetivo">—</span>
+              <span class="unidad" id="m-objetivo-unidad">sin objetivo</span>
+            </div>
+            <div class="metrica">
+              <span class="etq">Última gota hace</span>
+              <span class="valor" id="m-ultima">—</span>
+              <span class="unidad">segundos</span>
+            </div>
+            <div class="metrica">
+              <span class="etq">Gotas contadas</span>
+              <span class="valor" id="m-total">0</span>
+              <span class="unidad" id="m-fps"></span>
+            </div>
+          </div>
+
+          <div id="lista-alertas" class="alertas" hidden></div>
+
+          <div>
+            <div class="controles">
+              <button id="btn-pausa" class="btn" type="button">Pausar alertas</button>
+              <button id="btn-reiniciar" class="btn" type="button">Reiniciar conteo</button>
+              <button id="btn-sonido" class="btn" type="button" aria-pressed="false">Activar sonido</button>
+            </div>
+            <p class="pista">Pausa las alertas mientras cambias la bolsa o mueves la cámara. Reinicia el conteo con cada bolsa nueva.</p>
+          </div>
+        </div>
+
+        <div class="columna">
+          <div class="tarjeta">
+            <div class="tarjeta-cabeza">
+              <h2>Cámara en vivo</h2>
+              <div class="detecciones" aria-label="Lo que ve el modelo ahora">
+                <span class="chip" data-rol="camara"><i></i>Cámara de goteo</span>
+                <span class="chip" data-rol="gota"><i></i>Gota</span>
+                <span class="chip" data-rol="flujo"><i></i>Flujo continuo</span>
+              </div>
+            </div>
+            <div class="video">
+              <div id="video-vacio" class="video-vacio">Esperando video…</div>
+              <img id="video" alt="Video en vivo de la cámara de goteo con las detecciones del modelo">
+              <div id="video-info" class="video-info" hidden></div>
+            </div>
+            <p class="pista">Las etiquetas se encienden cuando el modelo reconoce eso. El número en cada recuadro (0 a 1) es qué tan seguro está.</p>
+          </div>
+
+          <div class="tarjeta">
+            <div class="tarjeta-cabeza">
+              <h2>Ritmo en los últimos 10 minutos</h2>
+              <span class="leyenda"><i class="l-linea"></i>Medido <i class="l-banda"></i>Rango aceptado</span>
+            </div>
+            <canvas id="grafica" role="img" aria-label="Gráfica del ritmo de goteo de los últimos 10 minutos"></canvas>
+            <p class="pista">Si la línea sale de la franja verde, el monitor avisa.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ SUERO -->
+    <section id="p-suero" class="pagina" hidden>
+      <div class="rejilla-ajustes">
+        <div class="tarjeta">
+          <h2>Ritmo objetivo</h2>
+          <p class="pista arriba">La velocidad que indicó el médico. El monitor compara el goteo real contra este número.</p>
+          <p class="actual" id="objetivo-actual">Sin objetivo.</p>
+
+          <div class="segmentado" role="group" aria-label="Forma de indicar el ritmo">
+            <button type="button" data-modo="gpm" class="activo" aria-pressed="true">Gotas por minuto</button>
+            <button type="button" data-modo="seg" aria-pressed="false">Segundos entre gotas</button>
+            <button type="button" data-modo="calc" aria-pressed="false">Calcular por volumen</button>
+          </div>
+
+          <div class="modo" data-modo="gpm">
+            <label>Gotas por minuto
+              <input type="number" id="in-gpm" min="0.1" max="200" step="0.1" inputmode="decimal" placeholder="Ej. 40">
+            </label>
+          </div>
+          <div class="modo" data-modo="seg" hidden>
+            <label>Segundos entre cada gota
+              <input type="number" id="in-seg" min="0.3" max="600" step="0.1" inputmode="decimal" placeholder="Ej. 1.5">
+            </label>
+          </div>
+          <div class="modo" data-modo="calc" hidden>
+            <div class="fila">
+              <label>Volumen (mL)<input type="number" id="in-vol" min="1" step="1" value="1000" inputmode="numeric"></label>
+              <label>Horas<input type="number" id="in-horas" min="0" step="1" value="8" inputmode="numeric"></label>
+              <label>Minutos<input type="number" id="in-min" min="0" max="59" step="1" value="0" inputmode="numeric"></label>
+            </div>
+            <label>Tipo de gotero
+              <select id="in-factor">
+                <option value="20">Macrogotero · 20 gotas/mL</option>
+                <option value="15">Macrogotero · 15 gotas/mL</option>
+                <option value="10">Macrogotero · 10 gotas/mL</option>
+                <option value="60">Microgotero · 60 gotas/mL</option>
+              </select>
+            </label>
+            <p class="pista">Viene impreso en el empaque del equipo de venoclisis, por ejemplo «20 gotas = 1 mL».</p>
+            <p class="formula">gotas/min = volumen (mL) × gotas por mL ÷ duración (min)</p>
+          </div>
+
+          <p class="resultado" id="resultado-objetivo">Escribe los datos para ver el ritmo.</p>
+
+          <label>Tolerancia: ±<span id="tol-valor">20</span> %
+            <input type="range" id="in-tol" min="5" max="50" step="5" value="20">
+          </label>
+          <p class="pista">Cuánto puede variar antes de avisar. Con 40 gotas/min y ±20 %, se acepta de 32 a 48.</p>
+
+          <div class="acciones">
+            <button type="button" class="btn primario" id="btn-guardar-objetivo">Guardar objetivo</button>
+            <button type="button" class="btn" id="btn-quitar-objetivo">Quitar objetivo</button>
+          </div>
+          <p class="mensaje" id="msg-suero" role="status"></p>
+        </div>
+
+        <div class="tarjeta">
+          <h2>Qué vigila el monitor</h2>
+          <ul class="reglas">
+            <li><span class="etiqueta urgente">Urgente</span> <b>Flujo continuo:</b> el modelo ve un chorro durante <span data-cfg="persistencia_flujo">2</span> s seguidos.</li>
+            <li><span class="etiqueta urgente">Urgente</span> <b>Goteo detenido:</b> pasa más del doble del intervalo esperado sin gotas.</li>
+            <li><span class="etiqueta aviso">Aviso</span> <b>Ritmo fuera de rango:</b> el promedio de las últimas 5 gotas se sale de la tolerancia.</li>
+            <li><span class="etiqueta aviso">Aviso</span> <b>Cámara de goteo no visible:</b> el modelo deja de verla <span data-cfg="ausencia_camara">3</span> s (cámara movida o tapada).</li>
+            <li><span class="etiqueta aviso">Aviso</span> <b>Sin video:</b> la cámara deja de enviar imágenes.</li>
+          </ul>
+          <p class="pista separada"><b>Urgente:</b> atender de inmediato. <b>Aviso:</b> revisar pronto.
+            Sin ritmo objetivo solo se vigilan el flujo continuo, la cámara y el video.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ AJUSTES -->
+    <section id="p-ajustes" class="pagina" hidden>
+      <div class="rejilla-ajustes">
+        <div class="tarjeta">
+          <h2>Cámara y modelo</h2>
+          <p class="pista arriba">Elige de dónde viene el video y pulsa <b>Aplicar</b>.</p>
+          <fieldset class="opciones">
+            <legend class="sr">Fuente de video</legend>
+            <label class="opcion">
+              <input type="radio" name="fuente" value="simulador">
+              <span>Simulador<small>Un goteo de prueba para probar o presentar sin equipo.</small></span>
+            </label>
+            <label class="opcion">
+              <input type="radio" name="fuente" value="webcam">
+              <span>Webcam de esta computadora
+                <small>0 = la de la laptop; 1 = otra cámara o DroidCam por cable.</small>
+                <input type="number" id="in-webcam" class="corto" min="0" max="9" value="0">
+              </span>
+            </label>
+            <label class="opcion">
+              <input type="radio" name="fuente" value="red">
+              <span>Cámara del celular (Wi-Fi)
+                <small>DroidCam: http://IP-del-celular:4747/video. Con http, sin «s». El celular en la misma red y con la app abierta.</small>
+                <input type="text" id="in-url" placeholder="http://192.168.1.50:4747/video" autocomplete="off" spellcheck="false">
+              </span>
+            </label>
+            <div class="opcion">
+              <input type="radio" name="fuente" value="video" id="fuente-video">
+              <span>
+                <label for="fuente-video" class="titulo-opcion">Video de prueba</label>
+                <small>Un video grabado del goteo; se analiza como si fuera en vivo.</small>
+                <select id="in-video" aria-label="Video de prueba"></select>
+                <span class="botones-video">
+                  <button type="button" class="btn" id="btn-subir-video">Subir video…</button>
+                  <button type="button" class="btn" id="btn-borrar-video">Borrar</button>
+                </span>
+                <input type="file" id="in-archivo" accept="video/*,.mp4,.mov,.m4v,.avi,.mkv,.webm" hidden>
+                <progress id="progreso-subida" max="100" value="0" hidden></progress>
+                <label class="interruptor chico"><input type="checkbox" id="in-repetir-video"> Repetir al terminar</label>
+                <small>MP4, MOV, AVI, MKV o WEBM, hasta 1 GB.</small>
+              </span>
+            </div>
+          </fieldset>
+
+          <div id="bloque-escenario">
+            <label>Escenario del simulador
+              <select id="in-escenario"></select>
+            </label>
+            <p class="pista">Cambia al instante. Sirve para mostrar cada alerta.</p>
+          </div>
+
+          <h3 class="subtitulo">Detección</h3>
+          <label>Modelo
+            <input type="text" id="in-modelo" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="pista">Archivo .pt que entrenó el equipo. Déjalo así salvo que te den otro.</p>
+          <label>Confianza mínima: <span id="conf-valor">0.25</span>
+            <input type="range" id="in-conf" min="0.05" max="0.95" step="0.05" value="0.25">
+          </label>
+          <p class="pista">Más baja: ve más, pero cuenta gotas falsas. Más alta: menos errores, pero se escapan gotas. Recomendado: 0.25.</p>
+          <label>Procesador
+            <select id="in-disp">
+              <option value="">Automático: GPU si hay, si no CPU</option>
+              <option value="cpu">Siempre CPU</option>
+              <option value="0">GPU NVIDIA (si no hay, CPU)</option>
+            </select>
+          </label>
+          <p class="pista" id="disp-actual" hidden></p>
+          <div class="acciones">
+            <button type="button" class="btn primario" id="btn-aplicar-fuente">Aplicar</button>
+          </div>
+          <p class="mensaje" id="msg-fuente" role="status"></p>
+        </div>
+
+        <div class="columna">
+          <div class="tarjeta">
+            <h2>Alertas en el celular</h2>
+            <p class="pista arriba">Con la app gratuita <b>ntfy</b>, las alertas llegan como notificación aunque no tengas esta página abierta.</p>
+            <label class="interruptor"><input type="checkbox" id="in-ntfy"> Enviar alertas con ntfy</label>
+            <ol class="pasos">
+              <li>Instala la app <b>ntfy</b> en el celular (Android o iPhone).</li>
+              <li>Suscríbete al tema <code id="txt-tema">…</code> escaneando el código o escribiéndolo en la app.</li>
+              <li>Envía una prueba para confirmar que llegan.</li>
+            </ol>
+            <div class="qr">
+              <img id="qr-ntfy" alt="Código QR del tema de ntfy" width="148" height="148">
+              <div>
+                <button type="button" class="btn" id="btn-prueba">Enviar notificación de prueba</button>
+                <p class="mensaje" id="msg-ntfy" role="status"></p>
+              </div>
+            </div>
+            <details>
+              <summary>Cambiar servidor o tema</summary>
+              <label>Servidor<input type="text" id="in-servidor" autocomplete="off" spellcheck="false"></label>
+              <label>Tema<input type="text" id="in-tema" autocomplete="off" spellcheck="false"></label>
+              <div class="acciones"><button type="button" class="btn" id="btn-guardar-ntfy">Guardar</button></div>
+              <p class="mensaje" id="msg-ntfy-cfg" role="status"></p>
+            </details>
+            <p class="pista">Quien conozca el nombre del tema puede leer los avisos: no lo publiques. Esta computadora necesita internet.</p>
+          </div>
+
+          <div class="tarjeta">
+            <h2>Abrir en otro dispositivo</h2>
+            <div class="qr">
+              <img id="qr-app" alt="Código QR con la dirección del monitor" width="148" height="148">
+              <p>Escanea el código o abre <code id="txt-url">…</code> en el navegador.
+                El celular debe estar en la misma red Wi-Fi que esta computadora.</p>
+            </div>
+            <p class="pista">¿No abre? Algunas redes de escuela bloquean la conexión entre aparatos: conecta ambos al hotspot del celular.</p>
+          </div>
+
+          <details class="tarjeta">
+            <summary>Ajustes avanzados</summary>
+            <p class="pista">Normalmente no hace falta cambiarlos.</p>
+            <label>Hueco mínimo entre dos gotas (s)
+              <input type="number" id="in-hueco" step="0.05" min="0.03" max="2"></label>
+            <p class="pista">Súbelo si cuenta una misma gota dos veces.</p>
+            <label>Segundos de flujo continuo antes de alertar
+              <input type="number" id="in-persist" step="0.5" min="0.2" max="30"></label>
+            <p class="pista">Evita falsas alarmas por un error suelto del modelo.</p>
+            <label>Segundos sin ver la cámara de goteo antes de alertar
+              <input type="number" id="in-ausencia" step="0.5" min="0.5" max="60"></label>
+            <label>Repetir una alerta que sigue activa cada (s)
+              <input type="number" id="in-repetir" step="10" min="10" max="3600"></label>
+            <div class="acciones"><button type="button" class="btn" id="btn-avanzado">Guardar</button></div>
+            <p class="mensaje" id="msg-avanzado" role="status"></p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ HISTORIAL -->
+    <section id="p-historial" class="pagina" hidden>
+      <div class="tarjeta">
+        <div class="tarjeta-cabeza">
+          <h2>Historial de eventos</h2>
+          <a class="btn" href="/api/eventos.csv" download>Descargar CSV</a>
+        </div>
+        <p class="pista arriba">«Resuelta» indica que el problema terminó. El historial se borra al cerrar la app: descarga el CSV (se abre en Excel) para guardarlo.</p>
+        <div class="tabla-envoltura">
+          <table id="tabla-eventos">
+            <thead><tr><th>Hora</th><th>Tipo</th><th>Detalle</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="pie">Prototipo académico: no sustituye la vigilancia del personal de salud.</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

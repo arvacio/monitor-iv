@@ -1,0 +1,417 @@
+"""De dónde salen las imágenes y las detecciones: una cámara con el modelo
+YOLO, o el simulador para probar la app sin cámara ni suero reales."""
+
+from __future__ import annotations
+
+import random
+import shutil
+import sys
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import cv2
+import numpy as np
+
+from .logica import CAMARA, FLUJO, GOTA
+
+NOMBRE_ROL = {CAMARA: "cámara de goteo", GOTA: "gota", FLUJO: "flujo continuo"}
+
+
+@dataclass
+class Deteccion:
+    rol: Optional[str]
+    nombre: str
+    confianza: float
+    caja: tuple  # x1, y1, x2, y2 en píxeles
+
+
+def sin_acentos(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+
+
+def rol_de_clase(nombre: str) -> Optional[str]:
+    """Traduce el nombre de una clase del modelo al rol que usa la lógica."""
+    n = sin_acentos(nombre).lower()
+    if "camara" in n or "caudal" in n:  # el equipo también le dice "caudal"
+        return CAMARA
+    if "flujo" in n or "chorro" in n:
+        return FLUJO
+    if "gota" in n:
+        return GOTA
+    return None
+
+
+def origen_de_video(texto: str):
+    t = str(texto).strip()
+    return int(t) if t.isdigit() else t
+
+
+class Camara:
+    """Lee la cámara en su propio hilo y conserva solo la imagen más reciente.
+
+    Así el modelo nunca procesa imágenes atrasadas, algo común con las cámaras
+    por red (como el celular con IP Webcam)."""
+
+    def __init__(self, origen: str):
+        self.origen = origen_de_video(origen)
+        self.error: Optional[str] = None
+        self._lock = threading.Lock()
+        self._cuadro = None
+        self._hora = 0.0
+        self._n = 0
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, daemon=True, name="camara")
+        self._hilo.start()
+
+    def _abrir(self):
+        if isinstance(self.origen, int) and sys.platform == "win32":
+            cap = cv2.VideoCapture(self.origen, cv2.CAP_DSHOW)  # en Windows abre más rápido
+        else:
+            cap = cv2.VideoCapture(self.origen)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
+    def _bucle(self) -> None:
+        cap = None
+        while not self._parar.is_set():
+            if cap is None:
+                cap = self._abrir()
+                if not cap.isOpened():
+                    cap.release()
+                    cap = None
+                    self.error = f"No se pudo abrir la cámara «{self.origen}». Reintentando…"
+                    self._parar.wait(2.0)
+                    continue
+                self.error = None
+            ok, cuadro = cap.read()
+            if not ok:
+                cap.release()
+                cap = None
+                self.error = "La cámara dejó de enviar imágenes. Reintentando…"
+                self._parar.wait(1.0)
+                continue
+            with self._lock:
+                self._cuadro, self._hora, self._n = cuadro, time.time(), self._n + 1
+        if cap is not None:
+            cap.release()
+
+    def leer(self, ultimo_n: int):
+        """Devuelve (cuadro, hora, n) si hay una imagen nueva desde `ultimo_n`."""
+        with self._lock:
+            if self._cuadro is None or self._n == ultimo_n:
+                return None
+            return self._cuadro, self._hora, self._n
+
+    def cerrar(self) -> None:
+        self._parar.set()
+        self._hilo.join(timeout=3)
+
+
+class ArchivoVideo:
+    """Reproduce un video grabado como si fuera una cámara en vivo.
+
+    Respeta la velocidad original del video: si la computadora no alcanza, se
+    salta cuadros en vez de ir más lento. Así los tiempos entre gotas son los
+    reales y la lógica de alertas funciona igual que con la cámara."""
+
+    ANCHO_MAX = 1280  # los videos de celular en 4K se reducen: el modelo usa 640 px de todos modos
+    MAX_SALTOS = 15   # cuadros seguidos que se pueden saltar antes de re-sincronizar
+
+    def __init__(self, ruta, repetir):
+        self.ruta = Path(ruta)
+        self.nombre = self.ruta.name
+        self._repetir = repetir  # función: lee la configuración en vivo
+        self.duracion: Optional[float] = None
+        self.posicion = 0.0
+        self.vueltas = 0
+        self.terminado = False
+        self._error: Optional[str] = None
+        self._lock = threading.Lock()
+        self._cuadro = None
+        self._hora = 0.0
+        self._n = 0
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, daemon=True, name="video")
+        self._hilo.start()
+
+    @property
+    def error(self) -> Optional[str]:
+        if self._error:
+            return self._error
+        if self.terminado:
+            return "El video terminó. Activa «Repetir al terminar» o pulsa Aplicar para verlo otra vez."
+        return None
+
+    def _bucle(self) -> None:
+        while not self._parar.is_set():
+            cap = cv2.VideoCapture(str(self.ruta))
+            if not cap.isOpened():
+                self._error = f"No se pudo abrir el video «{self.nombre}»."
+                return
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            if not 1 <= fps <= 240:
+                fps = 30.0
+            total = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+            self.duracion = total / fps if total and total > 0 else None
+            periodo = 1.0 / fps
+            inicio = time.perf_counter()
+            i = mostrados = saltos = 0
+            primera = None   # marca del primer cuadro (algunos videos no empiezan en 0)
+            t_video = -periodo
+            while not self._parar.is_set():
+                if not cap.grab():
+                    break  # fin del video
+                i += 1
+                # Cada cuadro se muestra en su momento real: muchos celulares graban con
+                # cuadros a ritmo variable y un ritmo fijo falsearía el tiempo entre gotas.
+                marca = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                if primera is None:
+                    primera = marca
+                siguiente = marca - primera
+                t_video = siguiente if siguiente > t_video else t_video + periodo
+                atraso = time.perf_counter() - (inicio + t_video)
+                if atraso > periodo and saltos < self.MAX_SALTOS:
+                    saltos += 1
+                    continue  # vamos atrasados: este cuadro no se muestra
+                saltos = 0
+                if atraso > 1.0:
+                    inicio += atraso  # ni saltando cuadros alcanza: se re-sincroniza
+                elif atraso < 0 and self._parar.wait(-atraso):
+                    break
+                ok, cuadro = cap.retrieve()
+                if not ok:
+                    continue
+                alto, ancho = cuadro.shape[:2]
+                if ancho > self.ANCHO_MAX:
+                    cuadro = cv2.resize(cuadro, (self.ANCHO_MAX, int(alto * self.ANCHO_MAX / ancho)))
+                with self._lock:
+                    self._cuadro, self._hora, self._n = cuadro, time.time(), self._n + 1
+                self.posicion = t_video
+                mostrados += 1
+            cap.release()
+            resto = inicio + t_video + periodo - time.perf_counter()  # el último cuadro también dura su tiempo
+            if resto > 0:
+                self._parar.wait(resto)
+            if self._parar.is_set():
+                return
+            if mostrados == 0:
+                self._error = f"El video «{self.nombre}» no tiene imágenes que se puedan leer."
+                return
+            # Llegó al final: espera a que se active "repetir" (o a que lo cierren).
+            self.terminado = True
+            while not self._parar.is_set() and not self._repetir():
+                self._parar.wait(0.3)
+            if self._parar.is_set():
+                return
+            self.terminado = False
+            self.vueltas += 1
+
+    def leer(self, ultimo_n: int):
+        with self._lock:
+            if self._cuadro is None or self._n == ultimo_n:
+                return None
+            return self._cuadro, self._hora, self._n
+
+    def cerrar(self) -> None:
+        self._parar.set()
+        self._hilo.join(timeout=3)
+
+
+def info_video(ruta) -> Optional[dict]:
+    """Duración y tamaño de un video, o None si OpenCV no lo puede leer."""
+    cap = cv2.VideoCapture(str(ruta))
+    try:
+        if not cap.isOpened():
+            return None
+        ok, cuadro = cap.read()
+        if not ok or cuadro is None:
+            return None
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        total = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        fps_valido = 1 <= fps <= 240
+        return {
+            "duracion": total / fps if fps_valido and total > 0 else None,
+            "ancho": int(cuadro.shape[1]),
+            "alto": int(cuadro.shape[0]),
+            "fps": round(fps, 1) if fps_valido else None,
+        }
+    finally:
+        cap.release()
+
+
+def elegir_dispositivo(pedido: str = "") -> tuple:
+    """Decide dónde corre el modelo: (device para YOLO, nombre para mostrar, aviso o None).
+
+    - "" (automático): GPU NVIDIA si PyTorch la puede usar, si no GPU de Apple, si no CPU.
+    - "0", "1"…: esa GPU NVIDIA; si no existe, CPU con un aviso.
+    - "cpu": siempre CPU.
+    """
+    import torch
+
+    pedido = str(pedido or "").strip().lower()
+    if pedido == "cpu":
+        return "cpu", "CPU", None
+    if torch.cuda.is_available():
+        indice = int(pedido) if pedido.isdigit() else 0
+        if indice < torch.cuda.device_count():
+            return str(indice), f"GPU NVIDIA ({torch.cuda.get_device_name(indice)})", None
+    elif not pedido:
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return "mps", "GPU de Apple", None
+    if shutil.which("nvidia-smi") and torch.version.cuda is None:
+        aviso = ("Hay una GPU NVIDIA, pero el PyTorch instalado no la puede usar: se usa el CPU. "
+                 "Instala PyTorch con CUDA para que vaya más rápido.")
+    elif pedido:
+        aviso = "No se encontró la GPU NVIDIA: se usa el CPU."
+    else:
+        aviso = None  # sin GPU: el CPU es lo esperado, no hace falta avisar
+    return "cpu", "CPU", aviso
+
+
+class DetectorYolo:
+    def __init__(self, ruta, dispositivo: str = ""):
+        from ultralytics import YOLO  # se importa aquí para que el simulador funcione sin ultralytics
+
+        self.modelo = YOLO(str(ruta))
+        self.nombres = {int(i): str(n) for i, n in self.modelo.names.items()}
+        self.roles = {i: rol_de_clase(n) for i, n in self.nombres.items()}
+        faltan = [NOMBRE_ROL[r] for r in (CAMARA, GOTA, FLUJO) if r not in self.roles.values()]
+        avisos = [f"El modelo no tiene clase para: {', '.join(faltan)}. Esas alertas no funcionarán."] if faltan else []
+
+        self.dispositivo, self.procesador, aviso = elegir_dispositivo(dispositivo)
+        try:
+            self._calentar()
+        except Exception as e:  # GPU sin memoria, driver viejo, etc.: se sigue con el CPU
+            if self.dispositivo == "cpu":
+                raise
+            aviso = f"La {self.procesador} falló ({str(e)[:120]}): se usa el CPU."
+            self.dispositivo, self.procesador = "cpu", "CPU"
+            self._calentar()
+        if aviso:
+            avisos.append(aviso)
+        self.advertencia = " ".join(avisos) or None
+
+    def _calentar(self) -> None:
+        # Una primera pasada: comprueba que el procesador funciona y la primera imagen real no tarda de más.
+        self.modelo.predict(np.zeros((320, 320, 3), np.uint8), device=self.dispositivo, verbose=False)
+
+    def detectar(self, cuadro, confianza: float, tamano: int) -> list:
+        r = self.modelo.predict(cuadro, conf=confianza, imgsz=tamano,
+                                device=self.dispositivo, verbose=False)[0]
+        if r.boxes is None:
+            return []
+        return [Deteccion(self.roles.get(int(c)), self.nombres.get(int(c), str(int(c))),
+                          float(p), tuple(int(v) for v in caja))
+                for caja, p, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
+
+
+class Simulador:
+    """Dibuja un gotero sintético y entrega las detecciones que daría el modelo.
+
+    Sirve para probar la app y como respaldo en una presentación."""
+
+    ESCENARIOS = {
+        "normal": "Goteo al ritmo objetivo",
+        "lento": "Goteo 60 % más lento",
+        "rapido": "Goteo 40 % más rápido",
+        "detenido": "No caen gotas",
+        "flujo": "Flujo continuo (chorro)",
+        "tapada": "Cámara de goteo tapada",
+        "sin_video": "La cámara no envía imágenes",
+    }
+    ANCHO, ALTO, FPS = 640, 480, 30
+    CAMARA_CAJA = (250, 130, 390, 410)
+    PUNTA_Y, LIQUIDO_Y = 172, 352
+    CAIDA = 0.32  # s que tarda una gota en caer
+
+    def __init__(self, escenario, intervalo):
+        self._escenario = escenario  # funciones: leen la configuración en vivo
+        self._intervalo = intervalo
+        ahora = time.time()
+        self._proxima = ahora + 0.6
+        self._caida_desde: Optional[float] = None
+        self._siguiente_cuadro = ahora
+        self._fondo = self._dibujar_fondo()
+
+    def _dibujar_fondo(self) -> np.ndarray:
+        img = np.full((self.ALTO, self.ANCHO, 3), (236, 232, 228), np.uint8)
+        x1, y1, x2, y2 = self.CAMARA_CAJA
+        cx = (x1 + x2) // 2
+        cv2.line(img, (cx, 0), (cx, y1), (190, 186, 182), 10)           # tubo desde la bolsa
+        cv2.line(img, (cx, y2), (cx, self.ALTO), (190, 186, 182), 10)   # tubo hacia el paciente
+        capa = img.copy()
+        cv2.rectangle(capa, (x1, y1), (x2, y2), (250, 238, 222), -1)
+        cv2.rectangle(capa, (x1, self.LIQUIDO_Y + 8), (x2, y2), (214, 170, 120), -1)  # líquido
+        img = cv2.addWeighted(capa, 0.85, img, 0.15, 0)
+        cv2.rectangle(img, (x1, y1), (x2, y2), (150, 140, 130), 2)
+        cv2.rectangle(img, (cx - 9, y1), (cx + 9, self.PUNTA_Y - 6), (150, 140, 130), -1)  # boquilla
+        return img
+
+    def siguiente(self):
+        espera = self._siguiente_cuadro - time.time()
+        if espera > 0:
+            time.sleep(espera)
+        self._siguiente_cuadro = max(self._siguiente_cuadro + 1 / self.FPS, time.time())
+        t = time.time()
+
+        esc = self._escenario()
+        if esc == "sin_video":
+            return None
+        cuadro = self._fondo.copy()
+        dets = []
+        x1, y1, x2, y2 = self.CAMARA_CAJA
+        cx = (x1 + x2) // 2
+        tapada = esc == "tapada"
+        if not tapada:
+            dets.append(Deteccion(CAMARA, "camara de goteo", random.uniform(0.88, 0.96), self.CAMARA_CAJA))
+
+        if esc in ("normal", "lento", "rapido", "tapada"):
+            intervalo = self._intervalo() * {"lento": 1.6, "rapido": 0.6}.get(esc, 1.0)
+            if t >= self._proxima:
+                self._caida_desde = t
+                self._proxima = t + intervalo * random.uniform(0.96, 1.04)
+            self._proxima = min(self._proxima, t + intervalo * 1.05)  # si el objetivo cambia
+        else:
+            self._proxima = t + 0.6
+
+        if self._caida_desde is not None:
+            f = (t - self._caida_desde) / self.CAIDA
+            if f > 1:
+                self._caida_desde = None
+            elif not tapada and esc != "flujo":
+                y = int(self.PUNTA_Y + (self.LIQUIDO_Y - self.PUNTA_Y) * f * f)
+                cv2.circle(cuadro, (cx, y), 7, (200, 140, 70), -1)
+                cv2.circle(cuadro, (cx - 2, y - 2), 2, (255, 240, 225), -1)
+                dets.append(Deteccion(GOTA, "gota", random.uniform(0.75, 0.93), (cx - 10, y - 11, cx + 10, y + 11)))
+
+        if esc == "flujo":
+            ondula = int(2 * np.sin(t * 25))
+            cv2.line(cuadro, (cx + ondula, self.PUNTA_Y), (cx, self.LIQUIDO_Y + 8), (200, 140, 70), 6)
+            dets.append(Deteccion(FLUJO, "flujo continuo", random.uniform(0.7, 0.9),
+                                  (cx - 12, self.PUNTA_Y - 4, cx + 12, self.LIQUIDO_Y + 10)))
+        if tapada:
+            cv2.ellipse(cuadro, (cx + 30, 280), (190, 130), -15, 0, 360, (120, 150, 190), -1)
+
+        cv2.putText(cuadro, "SIMULADOR", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (90, 90, 90), 2)
+        return cuadro, t, dets
+
+
+COLOR_ROL = {CAMARA: (200, 120, 30), GOTA: (60, 160, 40), FLUJO: (40, 40, 210), None: (130, 130, 130)}
+
+
+def dibujar_detecciones(cuadro: np.ndarray, dets: list) -> np.ndarray:
+    for d in dets:
+        x1, y1, x2, y2 = d.caja
+        color = COLOR_ROL.get(d.rol, COLOR_ROL[None])
+        cv2.rectangle(cuadro, (x1, y1), (x2, y2), color, 2)
+        texto = f"{sin_acentos(d.nombre)} {d.confianza:.2f}"
+        (w, h), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        ya = max(y1, h + 6)
+        cv2.rectangle(cuadro, (x1, ya - h - 6), (x1 + w + 6, ya), color, -1)
+        cv2.putText(cuadro, texto, (x1 + 3, ya - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    return cuadro
