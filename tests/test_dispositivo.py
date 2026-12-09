@@ -21,32 +21,38 @@ def con_gpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda i: "RTX de prueba")
 
 
-def test_automatico_sin_gpu_usa_cpu_sin_avisar(sin_gpu):
-    assert elegir_dispositivo("") == ("cpu", "CPU", None)
+def test_gpu_sin_gpu_usa_cpu_sin_avisar(sin_gpu):
+    assert elegir_dispositivo("gpu") == ("cpu", "CPU", None)
 
 
-def test_automatico_con_gpu_la_usa(con_gpu):
-    assert elegir_dispositivo("") == ("0", "GPU NVIDIA (RTX de prueba)", None)
+def test_gpu_con_gpu_la_usa(con_gpu):
+    assert elegir_dispositivo("gpu") == ("0", "GPU NVIDIA (RTX de prueba)", None)
+
+
+def test_gpu_de_apple(sin_gpu, monkeypatch):
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    assert elegir_dispositivo("gpu")[:2] == ("mps", "GPU de Apple")
 
 
 def test_cpu_siempre_es_cpu(con_gpu):
     assert elegir_dispositivo("cpu") == ("cpu", "CPU", None)
 
 
-def test_gpu_pedida_que_no_existe_cae_al_cpu(sin_gpu, con_gpu):
-    assert elegir_dispositivo("1")[:2] == ("cpu", "CPU")  # solo hay una GPU (la 0)
-
-
-def test_gpu_pedida_sin_gpu_avisa(sin_gpu):
-    dispositivo, nombre, aviso = elegir_dispositivo("0")
-    assert (dispositivo, nombre) == ("cpu", "CPU")
-    assert "se usa el CPU" in aviso
+def test_configuracion_vieja_se_convierte_a_gpu(tmp_path, monkeypatch):
+    """Versiones anteriores guardaban "" (automático), "0" o "1"; ahora solo hay "gpu" o "cpu"."""
+    import json
+    from monitor import config as modulo
+    archivo = tmp_path / "config.json"
+    monkeypatch.setattr(modulo, "ARCHIVO", archivo)
+    for viejo, esperado in (("", "gpu"), ("0", "gpu"), ("1", "gpu"), ("cpu", "cpu"), ("gpu", "gpu")):
+        archivo.write_text(json.dumps({"dispositivo": viejo, "ntfy_tema": "monitor-iv-prueba"}), encoding="utf-8")
+        assert modulo.Config.cargar()["dispositivo"] == esperado
 
 
 def test_avisa_si_hay_nvidia_pero_pytorch_no_la_usa(sin_gpu, monkeypatch):
     monkeypatch.setattr(fuentes.shutil, "which", lambda nombre: "C:/nvidia-smi.exe")
     monkeypatch.setattr(torch.version, "cuda", None)
-    assert "PyTorch con CUDA" in elegir_dispositivo("")[2]
+    assert "PyTorch con CUDA" in elegir_dispositivo("gpu")[2]
 
 
 def test_si_la_gpu_falla_al_arrancar_sigue_con_cpu(con_gpu, monkeypatch):
@@ -63,6 +69,6 @@ def test_si_la_gpu_falla_al_arrancar_sigue_con_cpu(con_gpu, monkeypatch):
         return original(self, *args, device=device, **kw)
 
     monkeypatch.setattr(YOLO, "predict", predict)
-    det = fuentes.DetectorYolo(ruta, "")
+    det = fuentes.DetectorYolo(ruta, "gpu")
     assert (det.dispositivo, det.procesador) == ("cpu", "CPU")
     assert "falló" in det.advertencia and "se usa el CPU" in det.advertencia

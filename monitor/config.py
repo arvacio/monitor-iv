@@ -18,7 +18,7 @@ PREDETERMINADA = {
     "fuente": "simulador",
     "modelo": "modelos/best.pt",
     "confianza": 0.25,
-    "dispositivo": "",           # "" = automático, "cpu" o "0" (primera GPU)
+    "dispositivo": "gpu",        # "gpu" (si no hay, usa el CPU) o "cpu"
     "tamano_imagen": 640,
     "intervalo_objetivo": None,  # segundos entre gotas; None = sin objetivo
     "tolerancia": 0.20,
@@ -55,6 +55,8 @@ class Config:
                 datos.update({k: v for k, v in guardados.items() if k in PREDETERMINADA})
             except (OSError, ValueError):
                 pass  # archivo dañado: se usan los valores predeterminados
+        if datos["dispositivo"] != "cpu":
+            datos["dispositivo"] = "gpu"  # versiones anteriores guardaban "", "0" o "1"
         cfg = cls(datos)
         if not datos["ntfy_tema"]:
             # Un nombre difícil de adivinar: en ntfy.sh, quien conoce el tema puede leer los avisos.

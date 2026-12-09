@@ -253,11 +253,11 @@
           <p class="pista">Más baja: ve más, pero cuenta gotas falsas. Más alta: menos errores, pero se escapan gotas. Recomendado: 0.25.</p>
           <label>Procesador
             <select id="in-disp">
-              <option value="">Automático: GPU si hay, si no CPU</option>
-              <option value="cpu">Siempre CPU</option>
-              <option value="0">GPU NVIDIA (si no hay, CPU)</option>
+              <option value="gpu">GPU</option>
+              <option value="cpu">CPU</option>
             </select>
           </label>
+          <p class="pista">La GPU (tarjeta gráfica) analiza el video más rápido. Si la computadora no tiene, se usa el CPU.</p>
           <p class="pista" id="disp-actual" hidden></p>
           <div class="acciones">
             <button type="button" class="btn primario" id="btn-aplicar-fuente">Aplicar</button>

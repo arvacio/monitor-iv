@@ -109,7 +109,7 @@ class CambiosConfig(BaseModel):
     fuente: Optional[str] = Field(None, max_length=300)
     modelo: Optional[str] = Field(None, max_length=300)
     confianza: Optional[float] = Field(None, ge=0.05, le=0.95)
-    dispositivo: Optional[Literal["", "cpu", "0", "1"]] = None
+    dispositivo: Optional[Literal["gpu", "cpu"]] = None
     tamano_imagen: Optional[int] = Field(None, ge=160, le=1920)
     intervalo_objetivo: Optional[float] = Field(None, ge=0, le=600)  # 0 = quitar objetivo
     tolerancia: Optional[float] = Field(None, ge=0.05, le=0.6)

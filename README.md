@@ -79,6 +79,8 @@ Para usar la cámara real, ve a **Ajustes → Cámara y modelo**:
 - **Video de prueba:** un video grabado del goteo (ver abajo).
 - **Modelo:** por defecto `modelos/best.pt`, que es `results/fotos_tecX3X2/best.pt` del
   repositorio (YOLO26n, clases *camara de goteo*, *flujo continuo* y *gota*).
+- **Procesador:** *GPU* (predeterminado) usa la tarjeta gráfica NVIDIA, o la de una Mac, si la
+  hay; si la computadora no tiene, usa el CPU sin dar error. *CPU* usa siempre el CPU.
 
 ## Pestañas
 

@@ -154,8 +154,11 @@ function pintarFuente(f) {
 
   const disp = $("#disp-actual");
   disp.hidden = !f.procesador && f.tipo !== "simulador";
-  disp.textContent = f.procesador ? `En uso ahora: ${f.procesador}.`
-    : "El simulador no usa el modelo; el procesador se elige al usar una cámara o un video.";
+  const sinGpu = f.procesador === "CPU" && cfg && cfg.dispositivo === "gpu";
+  disp.textContent = !f.procesador
+    ? "El simulador no usa el modelo; el procesador se usa con una cámara o un video."
+    : sinGpu ? "En uso ahora: CPU (esta computadora no tiene una GPU que se pueda usar)."
+    : `En uso ahora: ${f.procesador}.`;
 
   const info = $("#video-info");
   const v = f.video;

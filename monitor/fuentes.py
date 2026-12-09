@@ -243,38 +243,31 @@ def info_video(ruta) -> Optional[dict]:
         cap.release()
 
 
-def elegir_dispositivo(pedido: str = "") -> tuple:
+def elegir_dispositivo(pedido: str = "gpu") -> tuple:
     """Decide dónde corre el modelo: (device para YOLO, nombre para mostrar, aviso o None).
 
-    - "" (automático): GPU NVIDIA si PyTorch la puede usar, si no GPU de Apple, si no CPU.
-    - "0", "1"…: esa GPU NVIDIA; si no existe, CPU con un aviso.
+    - "gpu": GPU NVIDIA si PyTorch la puede usar, si no GPU de Apple; si no hay, CPU.
     - "cpu": siempre CPU.
     """
     import torch
 
-    pedido = str(pedido or "").strip().lower()
-    if pedido == "cpu":
+    if str(pedido or "").strip().lower() == "cpu":
         return "cpu", "CPU", None
     if torch.cuda.is_available():
-        indice = int(pedido) if pedido.isdigit() else 0
-        if indice < torch.cuda.device_count():
-            return str(indice), f"GPU NVIDIA ({torch.cuda.get_device_name(indice)})", None
-    elif not pedido:
-        mps = getattr(torch.backends, "mps", None)
-        if mps is not None and mps.is_available():
-            return "mps", "GPU de Apple", None
+        return "0", f"GPU NVIDIA ({torch.cuda.get_device_name(0)})", None
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps", "GPU de Apple", None
     if shutil.which("nvidia-smi") and torch.version.cuda is None:
         aviso = ("Hay una GPU NVIDIA, pero el PyTorch instalado no la puede usar: se usa el CPU. "
                  "Instala PyTorch con CUDA para que vaya más rápido.")
-    elif pedido:
-        aviso = "No se encontró la GPU NVIDIA: se usa el CPU."
     else:
-        aviso = None  # sin GPU: el CPU es lo esperado, no hace falta avisar
+        aviso = None  # sin GPU: se usa el CPU, que es lo esperado
     return "cpu", "CPU", aviso
 
 
 class DetectorYolo:
-    def __init__(self, ruta, dispositivo: str = ""):
+    def __init__(self, ruta, dispositivo: str = "gpu"):
         from ultralytics import YOLO  # se importa aquí para que el simulador funcione sin ultralytics
 
         self.modelo = YOLO(str(ruta))
