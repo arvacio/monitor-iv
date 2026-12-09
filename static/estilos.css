@@ -401,6 +401,7 @@ details.tarjeta[open] summary { margin-bottom: 4px; }
 .linea-guia { position: absolute; height: 0; border-top: 3px dashed #ff00ff; pointer-events: none; }
 .zona { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
 .zona .pista { margin: 0; flex: 1 1 240px; }
+.zona .pista b { color: var(--texto); }
 .zona-botones { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn.chico { min-height: 36px; padding: 6px 12px; font-size: .86rem; }
 

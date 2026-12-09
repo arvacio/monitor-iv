@@ -227,14 +227,18 @@ function pintarZona() {
   $("#btn-quitar-linea").hidden = !!marcando || !hayLinea;
   $("#btn-linea").disabled = marcando === "zona";
   $("#zona-capa").hidden = !marcando;
-  $("#txt-linea").textContent = marcando === "linea"
-    ? "Haz clic en el video a la altura donde la gota debe contarse (debajo de la boquilla, antes del líquido)."
+  // Textos fijos de la app (no del usuario): las sugerencias van en negritas.
+  $("#txt-linea").innerHTML = marcando === "linea"
+    ? "Haz clic en el video a la altura donde la gota debe contarse. "
+      + "<b>Trata de que la línea quede encima de la gota cuando esta cuelga de la boquilla.</b>"
     : hayLinea ? "Línea de conteo: la línea magenta. Cada gota se cuenta una vez, en cuanto su recuadro toca la línea."
       : "Línea de conteo: sin marcar. Se cuenta una gota cada vez que el modelo la ve aparecer.";
-  $("#txt-zona").textContent = marcando === "zona"
-    ? "Arrastra sobre el video un rectángulo alrededor de la cámara de goteo, con un poco de margen."
+  $("#txt-zona").innerHTML = marcando === "zona"
+    ? "Arrastra sobre el video un rectángulo alrededor de la cámara de goteo. <b>Trata de que la zona no contenga "
+      + "la marca de agua de DroidCam y que sea lo suficientemente grande para capturar toda la cámara de goteo.</b>"
     : hay ? "Zona de análisis: el recuadro amarillo. El modelo ignora lo que queda afuera (se ve oscuro)."
-      : "Zona de análisis: toda la imagen. Márcala alrededor de la cámara de goteo para ignorar el fondo.";
+      : "Zona de análisis: toda la imagen. <b>¿Detecta objetos fuera de la cámara de goteo? "
+        + "Intenta crear un área de interés con «Marcar zona».</b>";
 }
 
 function modoMarcar(activo) {
