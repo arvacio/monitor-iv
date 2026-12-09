@@ -200,7 +200,7 @@ function iniciarVideo() {
 
 // ================================================================ zona de análisis (ROI)
 // Se marca arrastrando sobre el video. Se guarda como [x1, y1, x2, y2] en fracciones de la imagen.
-let marcando = false;
+let marcando = false;  // false | "zona" | "linea"
 let arrastre = null;  // { area, contenedor, inicio } mientras se arrastra
 
 /** Rectángulo (en pantalla) donde se ve la imagen: el video se ajusta sin deformarse. */
@@ -219,10 +219,19 @@ const puntoEnImagen = (ev, a) => [entre0y1((ev.clientX - a.x) / a.ancho), entre0
 
 function pintarZona() {
   const hay = Array.isArray(cfg && cfg.roi);
-  $("#btn-zona").textContent = marcando ? "Cancelar" : hay ? "Cambiar zona" : "Marcar zona";
-  $("#btn-quitar-zona").hidden = marcando || !hay;
+  const hayLinea = typeof (cfg && cfg.linea_conteo) === "number";
+  $("#btn-zona").textContent = marcando === "zona" ? "Cancelar" : hay ? "Cambiar zona" : "Marcar zona";
+  $("#btn-quitar-zona").hidden = !!marcando || !hay;
+  $("#btn-zona").disabled = marcando === "linea";
+  $("#btn-linea").textContent = marcando === "linea" ? "Cancelar" : hayLinea ? "Cambiar línea" : "Marcar línea de conteo";
+  $("#btn-quitar-linea").hidden = !!marcando || !hayLinea;
+  $("#btn-linea").disabled = marcando === "zona";
   $("#zona-capa").hidden = !marcando;
-  $("#txt-zona").textContent = marcando
+  $("#txt-linea").textContent = marcando === "linea"
+    ? "Haz clic en el video a la altura donde la gota debe contarse (debajo de la boquilla, antes del líquido)."
+    : hayLinea ? "Línea de conteo: la línea magenta. Cada gota se cuenta una vez, en cuanto su recuadro toca la línea."
+      : "Línea de conteo: sin marcar. Se cuenta una gota cada vez que el modelo la ve aparecer.";
+  $("#txt-zona").textContent = marcando === "zona"
     ? "Arrastra sobre el video un rectángulo alrededor de la cámara de goteo, con un poco de margen."
     : hay ? "Zona de análisis: el recuadro amarillo. El modelo ignora lo que queda afuera (se ve oscuro)."
       : "Zona de análisis: toda la imagen. Márcala alrededor de la cámara de goteo para ignorar el fondo.";
@@ -232,6 +241,7 @@ function modoMarcar(activo) {
   marcando = activo;
   arrastre = null;
   $("#zona-rect").hidden = true;
+  $("#linea-guia").hidden = true;
   pintarZona();
 }
 
@@ -252,28 +262,57 @@ async function guardarZona(roi) {
   else $("#zona-rect").hidden = true;
 }
 
+async function guardarLinea(y) {
+  const ok = await guardar({ linea_conteo: y }, $("#msg-zona"),
+    y ? "Línea guardada: las gotas se cuentan al cruzarla." : "Línea quitada.");
+  if (ok) modoMarcar(false);
+}
+
+/** Muestra la línea guía donde quedaría la línea de conteo. */
+function dibujarGuia(ev) {
+  const area = areaImagen();
+  if (!area) return;
+  const contenedor = $("#zona-capa").getBoundingClientRect();
+  const g = $("#linea-guia");
+  g.style.left = `${area.x - contenedor.left}px`;
+  g.style.width = `${area.ancho}px`;
+  g.style.top = `${area.y - contenedor.top + puntoEnImagen(ev, area)[1] * area.alto}px`;
+  g.hidden = false;
+}
+
 function iniciarZona() {
   const capa = $("#zona-capa");
   pintarZona();
-  $("#btn-zona").addEventListener("click", () => {
+  const alternar = (modo) => {
     if (!marcando && !areaImagen()) {
-      mensaje($("#msg-zona"), "Espera a que aparezca el video para marcar la zona.", "error");
+      mensaje($("#msg-zona"), "Espera a que aparezca el video para marcar.", "error");
       return;
     }
     mensaje($("#msg-zona"), "");
-    modoMarcar(!marcando);
-  });
+    modoMarcar(marcando ? false : modo);
+  };
+  $("#btn-zona").addEventListener("click", () => alternar("zona"));
+  $("#btn-linea").addEventListener("click", () => alternar("linea"));
   $("#btn-quitar-zona").addEventListener("click", () => guardarZona([]));
+  $("#btn-quitar-linea").addEventListener("click", () => guardarLinea(0));
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && marcando) modoMarcar(false); });
 
   capa.addEventListener("pointerdown", (ev) => {
     const area = areaImagen();
     if (!area) return;
+    if (marcando === "linea") {
+      const y = +puntoEnImagen(ev, area)[1].toFixed(4);
+      if (y <= 0.01 || y >= 0.99) return mensaje($("#msg-zona"), "Marca la línea dentro de la imagen.", "error");
+      dibujarGuia(ev);
+      guardarLinea(y);
+      return;
+    }
     arrastre = { area, contenedor: capa.getBoundingClientRect(), inicio: puntoEnImagen(ev, area) };
     capa.setPointerCapture(ev.pointerId);
     dibujarArrastre(arrastre.inicio, arrastre.inicio);
   });
   capa.addEventListener("pointermove", (ev) => {
+    if (marcando === "linea") dibujarGuia(ev);
     if (arrastre) dibujarArrastre(arrastre.inicio, puntoEnImagen(ev, arrastre.area));
   });
   capa.addEventListener("pointerup", (ev) => {
@@ -596,6 +635,10 @@ $("#btn-quitar-objetivo").addEventListener("click", () =>
 // ---------------------------------------------------------------- Cámara y modelo
 $("#in-webcam").addEventListener("focus", () => { $('input[name="fuente"][value="webcam"]').checked = true; });
 $("#in-url").addEventListener("focus", () => { $('input[name="fuente"][value="red"]').checked = true; });
+// Enter en los campos de cámara equivale a pulsar «Aplicar».
+["#in-url", "#in-webcam"].forEach((s) => $(s).addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") { ev.preventDefault(); $("#btn-aplicar-fuente").click(); }
+}));
 $("#in-conf").addEventListener("input", () => { $("#conf-valor").textContent = Number($("#in-conf").value).toFixed(2); });
 
 $("#btn-aplicar-fuente").addEventListener("click", async () => {
@@ -606,6 +649,10 @@ $("#btn-aplicar-fuente").addEventListener("click", async () => {
   if (tipo === "red") {
     fuente = $("#in-url").value.trim();
     if (!fuente) return mensaje(msg, "Escribe la dirección de la cámara.", "error");
+    if (!/^(https?|rtsp):\/\//i.test(fuente)) fuente = "http://" + fuente;
+    // DroidCam muestra «http://IP:4747/», pero el video sale en /video.
+    if (/^https?:\/\/[^/]+:4747\/?$/i.test(fuente)) fuente = fuente.replace(/\/?$/, "/video");
+    $("#in-url").value = fuente;
   }
   if (tipo === "video") {
     if (!$("#in-video").value) return mensaje(msg, "Sube un video primero.", "error");

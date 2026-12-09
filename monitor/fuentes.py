@@ -4,6 +4,7 @@ YOLO, o el simulador para probar la app sin cámara ni suero reales."""
 from __future__ import annotations
 
 import random
+import re
 import shutil
 import sys
 import threading
@@ -27,6 +28,7 @@ class Deteccion:
     nombre: str
     confianza: float
     caja: tuple  # x1, y1, x2, y2 en píxeles
+    id: Optional[int] = None  # número de seguimiento (BoT-SORT): la misma gota conserva su id entre cuadros
 
 
 def sin_acentos(texto: str) -> str:
@@ -47,7 +49,12 @@ def rol_de_clase(nombre: str) -> Optional[str]:
 
 def origen_de_video(texto: str):
     t = str(texto).strip()
-    return int(t) if t.isdigit() else t
+    if t.isdigit():
+        return int(t)
+    # DroidCam muestra en el celular solo «http://IP:4747/», pero el video está en /video.
+    if re.match(r"^https?://[^/]+:4747/?$", t, re.IGNORECASE):
+        return t.rstrip("/") + "/video"
+    return t
 
 
 class Camara:
@@ -294,13 +301,32 @@ class DetectorYolo:
         self.modelo.predict(np.zeros((320, 320, 3), np.uint8), device=self.dispositivo, verbose=False)
 
     def detectar(self, cuadro, confianza: float, tamano: int) -> list:
-        r = self.modelo.predict(cuadro, conf=confianza, imgsz=tamano,
-                                device=self.dispositivo, verbose=False)[0]
+        # track() en vez de predict(): BoT-SORT le da a cada objeto un id que se conserva entre
+        # cuadros, así se sabe cuándo la MISMA gota cruza la línea de conteo.
+        try:
+            r = self.modelo.track(cuadro, persist=True, tracker="botsort.yaml", conf=confianza, imgsz=tamano,
+                                  device=self.dispositivo, verbose=False)[0]
+        except Exception as e:
+            if self.dispositivo == "cpu":
+                raise
+            # La GPU falló a medio camino (sin memoria, driver): se sigue con el CPU.
+            self.advertencia = f"La {self.procesador} falló ({str(e)[:120]}): se usa el CPU."
+            self.dispositivo, self.procesador = "cpu", "CPU"
+            self.reiniciar_seguimiento()
+            r = self.modelo.track(cuadro, persist=True, tracker="botsort.yaml", conf=confianza, imgsz=tamano,
+                                  device="cpu", verbose=False)[0]
         if r.boxes is None:
             return []
+        ids = r.boxes.id.int().tolist() if r.boxes.id is not None else [None] * len(r.boxes)
         return [Deteccion(self.roles.get(int(c)), self.nombres.get(int(c), str(int(c))),
-                          float(p), tuple(int(v) for v in caja))
-                for caja, p, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
+                          float(p), tuple(int(v) for v in caja), i)
+                for caja, p, c, i in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist(), ids)]
+
+    def reiniciar_seguimiento(self) -> None:
+        """Olvida los objetos seguidos (p. ej., al cambiar la zona: las coordenadas ya no coinciden)."""
+        predictor = getattr(self.modelo, "predictor", None)
+        for t in getattr(predictor, "trackers", None) or []:
+            t.reset()
 
 
 class Simulador:
@@ -328,6 +354,7 @@ class Simulador:
         ahora = time.time()
         self._proxima = ahora + 0.6
         self._caida_desde: Optional[float] = None
+        self._id_gota = 0
         self._siguiente_cuadro = ahora
         self._fondo = self._dibujar_fondo()
 
@@ -367,6 +394,7 @@ class Simulador:
             intervalo = self._intervalo() * {"lento": 1.6, "rapido": 0.6}.get(esc, 1.0)
             if t >= self._proxima:
                 self._caida_desde = t
+                self._id_gota += 1
                 self._proxima = t + intervalo * random.uniform(0.96, 1.04)
             self._proxima = min(self._proxima, t + intervalo * 1.05)  # si el objetivo cambia
         else:
@@ -380,7 +408,7 @@ class Simulador:
                 y = int(self.PUNTA_Y + (self.LIQUIDO_Y - self.PUNTA_Y) * f * f)
                 cv2.circle(cuadro, (cx, y), 7, (200, 140, 70), -1)
                 cv2.circle(cuadro, (cx - 2, y - 2), 2, (255, 240, 225), -1)
-                dets.append(Deteccion(GOTA, "gota", random.uniform(0.75, 0.93), (cx - 10, y - 11, cx + 10, y + 11)))
+                dets.append(Deteccion(GOTA, "gota", random.uniform(0.75, 0.93), (cx - 10, y - 11, cx + 10, y + 11), self._id_gota))
 
         if esc == "flujo":
             ondula = int(2 * np.sin(t * 25))
@@ -430,7 +458,7 @@ def mover_detecciones(dets: list, dx: int, dy: int) -> list:
     if not (dx or dy):
         return dets
     return [Deteccion(d.rol, d.nombre, d.confianza,
-                      (d.caja[0] + dx, d.caja[1] + dy, d.caja[2] + dx, d.caja[3] + dy)) for d in dets]
+                      (d.caja[0] + dx, d.caja[1] + dy, d.caja[2] + dx, d.caja[3] + dy), d.id) for d in dets]
 
 
 def dentro_de_roi(dets: list, roi, ancho: int, alto: int) -> list:
@@ -465,9 +493,92 @@ def dibujar_detecciones(cuadro: np.ndarray, dets: list) -> np.ndarray:
         x1, y1, x2, y2 = d.caja
         color = COLOR_ROL.get(d.rol, COLOR_ROL[None])
         cv2.rectangle(cuadro, (x1, y1), (x2, y2), color, 2)
-        texto = f"{sin_acentos(d.nombre)} {d.confianza:.2f}"
+        texto = (f"#{d.id} " if d.id is not None else "") + f"{sin_acentos(d.nombre)} {d.confianza:.2f}"
         (w, h), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
         ya = max(y1, h + 6)
         cv2.rectangle(cuadro, (x1, ya - h - 6), (x1 + w + 6, ya), color, -1)
         cv2.putText(cuadro, texto, (x1 + 3, ya - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    return cuadro
+
+
+# ------------------------------------------------------------------ línea de conteo
+# Una línea horizontal; su altura es una fracción de la imagen (0 = arriba, 1 = abajo).
+# Una gota se cuenta cuando su centro pasa de arriba a abajo de la línea.
+COLOR_LINEA = (255, 0, 255)  # magenta (BGR)
+
+
+class ContadorLinea:
+    """Cuenta una gota cuando su recuadro toca la línea de conteo.
+
+    Una gota cae en pocos cuadros y el tracker tarda un cuadro en darle id, así que no se
+    espera a que el centro cruce: basta con que el recuadro toque la línea (o que, entre
+    dos cuadros, la haya saltado por completo). Para no contar dos veces la misma gota:
+    - un id ya contado no se vuelve a contar;
+    - un toque poco después del último conteo es la misma gota (sin id todavía, o con
+      un id nuevo porque el tracker la perdió un momento)."""
+
+    OLVIDAR = 2.0         # s sin ver un id para olvidarlo
+    VENTANA_MINIMA = 0.2  # s tras un conteo en que otro toque se toma como la misma gota
+
+    def __init__(self):
+        self._previo: dict = {}   # id -> (borde inferior y, hora)
+        self._contados: set = set()
+        self._ultimo_conteo: Optional[float] = None
+        self._ultima_hora: Optional[float] = None
+        self._periodo: Optional[float] = None  # tiempo medio entre cuadros
+        self.ultimo_cruce: Optional[tuple] = None  # (id, hora) para resaltarlo en el video
+
+    def reiniciar(self) -> None:
+        self._previo.clear()
+        self._contados.clear()
+
+    def _ventana(self) -> float:
+        # Con pocas imágenes por segundo la misma gota puede tocar la línea en cuadros más separados.
+        return max(self.VENTANA_MINIMA, 1.5 * (self._periodo or 0.0))
+
+    def actualizar(self, dets: list, linea: Optional[float], alto: int, t: float) -> int:
+        """Devuelve cuántas gotas nuevas tocaron la línea en este cuadro."""
+        if self._ultima_hora is not None and 0 < t - self._ultima_hora < 2:
+            dt = t - self._ultima_hora
+            self._periodo = dt if self._periodo is None else 0.9 * self._periodo + 0.1 * dt
+        self._ultima_hora = t
+        if linea is None:
+            return 0
+        y = linea * alto
+        cuenta = 0
+        for d in dets:
+            if d.rol != GOTA:
+                continue
+            arriba, abajo = d.caja[1], d.caja[3]
+            previo = self._previo.get(d.id) if d.id is not None else None
+            toca = arriba <= y <= abajo
+            salto = previo is not None and previo[0] < y < arriba  # la saltó entre dos cuadros
+            if d.id is not None:
+                self._previo[d.id] = (abajo, t)
+            if not (toca or salto) or (d.id is not None and d.id in self._contados):
+                continue
+            if d.id is not None:
+                self._contados.add(d.id)
+            if self._ultimo_conteo is not None and t - self._ultimo_conteo < self._ventana():
+                continue  # la misma gota que se acaba de contar
+            self._ultimo_conteo = t
+            self.ultimo_cruce = (d.id, t)
+            cuenta += 1
+        for i in [i for i, (_, h) in self._previo.items() if t - h > self.OLVIDAR]:
+            del self._previo[i]
+            self._contados.discard(i)
+        return cuenta
+
+
+def dibujar_linea(cuadro: np.ndarray, linea: Optional[float], roi=None, resaltar: bool = False) -> np.ndarray:
+    """Dibuja la línea de conteo (dentro de la zona, si hay zona)."""
+    if linea is None:
+        return cuadro
+    alto, ancho = cuadro.shape[:2]
+    caja = caja_roi(roi, ancho, alto)
+    x1, x2 = (caja[0], caja[2] - 1) if caja else (0, ancho - 1)
+    y = int(round(linea * (alto - 1)))
+    grosor = max(2, round(ancho / 400)) * (2 if resaltar else 1)
+    cv2.line(cuadro, (x1, y), (x2, y), (255, 255, 255) if resaltar else COLOR_LINEA, grosor, cv2.LINE_AA)
+    cv2.putText(cuadro, "conteo", (x1 + 4, max(14, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_LINEA, 1, cv2.LINE_AA)
     return cuadro

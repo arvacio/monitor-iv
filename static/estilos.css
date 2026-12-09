@@ -398,6 +398,7 @@ details.tarjeta[open] summary { margin-bottom: 4px; }
   border-radius: 4px;
   pointer-events: none;
 }
+.linea-guia { position: absolute; height: 0; border-top: 3px dashed #ff00ff; pointer-events: none; }
 .zona { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
 .zona .pista { margin: 0; flex: 1 1 240px; }
 .zona-botones { display: flex; flex-wrap: wrap; gap: 8px; }

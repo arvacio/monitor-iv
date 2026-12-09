@@ -8,6 +8,7 @@ truststore>=0.9
 # Visión: si usas el entorno del proyecto IV-automatic-monitor, ya están instalados
 # (allí torch viene con CUDA para la GPU NVIDIA).
 ultralytics>=8.4.0
+lap>=0.5.12        # lo usa el tracker BoT-SORT
 opencv-python>=4.8
 numpy>=1.24
 

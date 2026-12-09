@@ -123,6 +123,7 @@ class CambiosConfig(BaseModel):
     ausencia_camara: Optional[float] = Field(None, ge=0.5, le=60)
     repetir_alerta: Optional[float] = Field(None, ge=10, le=3600)
     roi: Optional[list[float]] = Field(None, max_length=4)  # zona [x1, y1, x2, y2]; [] = toda la imagen
+    linea_conteo: Optional[float] = Field(None, ge=0, lt=1)  # altura de la línea; 0 = quitarla
 
 
 def datos_config() -> dict:
@@ -178,6 +179,9 @@ def cambiar_config(c: CambiosConfig):
         else:
             raise HTTPException(422, "La zona debe ser [x1, y1, x2, y2] con valores de 0 a 1, x1 menor que x2, "
                                      "y1 menor que y2, y medir al menos 5 % de ancho y de alto.")
+
+    if "linea_conteo" in cambios:
+        cambios["linea_conteo"] = round(cambios["linea_conteo"], 4) or None
 
     servicio.aplicar(cambios)
     return datos_config()

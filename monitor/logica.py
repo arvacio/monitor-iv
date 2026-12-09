@@ -270,8 +270,11 @@ class MonitorGoteo:
                 pass
 
     # ------------------------------------------------------------ API pública
-    def procesar_cuadro(self, presentes, t: Optional[float] = None) -> None:
-        """presentes: roles (CAMARA, GOTA, FLUJO) detectados en este cuadro."""
+    def procesar_cuadro(self, presentes, t: Optional[float] = None, cruces: Optional[int] = None) -> None:
+        """presentes: roles (CAMARA, GOTA, FLUJO) detectados en este cuadro.
+
+        cruces: gotas que cruzaron la línea de conteo en este cuadro (con tracking). Si es None
+        (no hay línea marcada) se cuenta como antes: una gota nueva cada vez que reaparece."""
         t = self._reloj() if t is None else t
         presentes = set(presentes)
         with self._lock:
@@ -296,10 +299,14 @@ class MonitorGoteo:
                 if visto is None or t - visto > self.p.hueco_flujo:
                     self._flujo_desde = t
                 self._visto[FLUJO] = t
-            if GOTA in presentes:
+            if cruces is not None:
+                for _ in range(cruces):
+                    self._contar_gota(t)
+            elif GOTA in presentes:
                 visto = self._visto[GOTA]
                 if visto is None or t - visto > self._hueco_gota():
                     self._contar_gota(t)
+            if GOTA in presentes:
                 self._visto[GOTA] = t
 
             avisos = self._evaluar(t)

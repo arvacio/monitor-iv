@@ -72,3 +72,30 @@ def test_si_la_gpu_falla_al_arrancar_sigue_con_cpu(con_gpu, monkeypatch):
     det = fuentes.DetectorYolo(ruta, "gpu")
     assert (det.dispositivo, det.procesador) == ("cpu", "CPU")
     assert "falló" in det.advertencia and "se usa el CPU" in det.advertencia
+
+
+def test_si_la_gpu_falla_durante_el_tracking_sigue_con_cpu(con_gpu, monkeypatch):
+    ruta = fuentes.Path(__file__).resolve().parent.parent / "modelos" / "best.pt"
+    if not ruta.is_file():
+        pytest.skip("No está el modelo.")
+    import numpy as np
+    from ultralytics import YOLO
+
+    monkeypatch.setattr(fuentes.DetectorYolo, "_calentar", lambda self: None)  # el arranque en "GPU" sale bien
+    original = YOLO.track
+    usados = []
+
+    def track(self, *args, device=None, **kw):
+        usados.append(device)
+        if device != "cpu":
+            raise RuntimeError("CUDA out of memory")
+        return original(self, *args, device=device, **kw)
+
+    monkeypatch.setattr(YOLO, "track", track)
+    det = fuentes.DetectorYolo(ruta, "gpu")
+    assert det.dispositivo == "0"
+    assert det.detectar(np.zeros((320, 320, 3), np.uint8), 0.25, 320) == []
+    assert usados == ["0", "cpu"] and (det.dispositivo, det.procesador) == ("cpu", "CPU")
+    assert "se usa el CPU" in det.advertencia
+    det.detectar(np.zeros((320, 320, 3), np.uint8), 0.25, 320)
+    assert usados[-1] == "cpu"  # ya no vuelve a intentar la GPU

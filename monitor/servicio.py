@@ -9,8 +9,8 @@ from typing import Optional
 import cv2
 
 from .config import PARAMETROS_LOGICA, REINICIAN_FUENTE, VIDEOS, Config, ruta_modelo
-from .fuentes import (ArchivoVideo, Camara, DetectorYolo, Simulador, dentro_de_roi, dibujar_detecciones,
-                      dibujar_roi, mover_detecciones, recortar_roi)
+from .fuentes import (ArchivoVideo, Camara, ContadorLinea, DetectorYolo, Simulador, dentro_de_roi,
+                      dibujar_detecciones, dibujar_linea, dibujar_roi, mover_detecciones, recortar_roi)
 from .logica import MonitorGoteo, Parametros
 from .notificador import Notificador
 
@@ -119,9 +119,17 @@ class Servicio:
 
         n = 0
         fallos = 0
+        contador = ContadorLinea()
+        roi_previa = self.config["roi"]
         try:
             while not parar.is_set():
                 roi = self.config["roi"]  # zona de análisis; se lee en cada imagen: cambia al instante
+                linea = self.config["linea_conteo"]
+                if roi != roi_previa:  # otro recorte: los objetos seguidos ya no coinciden
+                    roi_previa = roi
+                    contador.reiniciar()
+                    if detector is not None:
+                        detector.reiniciar_seguimiento()
                 if simulador is not None:
                     r = simulador.siguiente()
                     if r is None:
@@ -140,6 +148,8 @@ class Servicio:
                         recorte, (dx, dy) = recortar_roi(cuadro, roi)
                         dets = detector.detectar(recorte, self.config["confianza"], self.config["tamano_imagen"])
                         dets = mover_detecciones(dets, dx, dy)
+                        # Si la GPU falló a medio camino, el detector ya pasó al CPU: que se vea.
+                        self.procesador, self.advertencia = detector.procesador, detector.advertencia
                         fallos = 0
                         self.error = None
                     except Exception as e:
@@ -149,14 +159,17 @@ class Servicio:
                         continue
                 if parar.is_set():
                     break
-                self.monitor.procesar_cuadro({d.rol for d in dets if d.rol}, t=t)
-                self._publicar(cuadro, dets, roi)
+                cruces = contador.actualizar(dets, linea, cuadro.shape[0], t) if linea is not None else None
+                self.monitor.procesar_cuadro({d.rol for d in dets if d.rol}, t=t, cruces=cruces)
+                cruce = contador.ultimo_cruce
+                self._publicar(cuadro, dets, roi, linea, resaltar=cruce is not None and t - cruce[1] < 0.3)
         finally:
             if camara is not None:
                 camara.cerrar()
 
-    def _publicar(self, cuadro, dets, roi=None) -> None:
-        img = dibujar_detecciones(dibujar_roi(cuadro.copy(), roi), dets)
+    def _publicar(self, cuadro, dets, roi=None, linea=None, resaltar=False) -> None:
+        img = dibujar_linea(dibujar_roi(cuadro.copy(), roi), linea, roi, resaltar)
+        img = dibujar_detecciones(img, dets)
         alto, ancho = img.shape[:2]
         if ancho > 960:  # más liviano para el celular
             img = cv2.resize(img, (960, int(alto * 960 / ancho)))

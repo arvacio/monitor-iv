@@ -34,6 +34,8 @@ PREDETERMINADA = {
     "repetir_alerta": 60.0,
     # Zona de análisis (ROI): [x1, y1, x2, y2] en fracciones de la imagen; None = toda la imagen
     "roi": None,
+    # Línea de conteo: altura (0 = arriba, 1 = abajo) donde se cuenta la gota; None = sin línea
+    "linea_conteo": None,
 }
 
 # Claves que también son parámetros de la lógica de alertas.
@@ -62,6 +64,9 @@ class Config:
         roi = datos["roi"]
         if not (isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi)):
             datos["roi"] = None  # editada a mano con un formato que no sirve: toda la imagen
+        linea = datos["linea_conteo"]
+        if not (isinstance(linea, (int, float)) and 0 < linea < 1):
+            datos["linea_conteo"] = None
         cfg = cls(datos)
         if not datos["ntfy_tema"]:
             # Un nombre difícil de adivinar: en ntfy.sh, quien conoce el tema puede leer los avisos.
