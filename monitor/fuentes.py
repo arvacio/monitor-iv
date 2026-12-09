@@ -394,6 +394,69 @@ class Simulador:
         return cuadro, t, dets
 
 
+# ------------------------------------------------------------------ zona de análisis (ROI)
+# La zona es [x1, y1, x2, y2] en fracciones de la imagen (0 a 1): esquina superior izquierda e
+# inferior derecha. Así sirve igual para cualquier resolución de cámara.
+COLOR_ZONA = (0, 200, 255)  # amarillo (BGR)
+
+
+def caja_roi(roi, ancho: int, alto: int) -> Optional[tuple]:
+    """La zona en píxeles (x1, y1, x2, y2), o None si no hay zona o no es válida."""
+    try:
+        x1, y1, x2, y2 = (float(v) for v in roi)
+    except (TypeError, ValueError):
+        return None
+    caja = (int(max(0.0, x1) * ancho), int(max(0.0, y1) * alto),
+            int(min(1.0, x2) * ancho), int(min(1.0, y2) * alto))
+    if caja[2] - caja[0] < 8 or caja[3] - caja[1] < 8:
+        return None
+    return caja
+
+
+def recortar_roi(cuadro: np.ndarray, roi) -> tuple:
+    """El pedazo de la imagen dentro de la zona y su esquina superior izquierda (dx, dy).
+
+    Solo ese pedazo entra al modelo: lo de afuera no cuenta y la cámara de goteo se ve más grande.
+    (Tapar lo de afuera con negro hacía que el modelo dejara de reconocer la cámara de goteo.)"""
+    caja = caja_roi(roi, cuadro.shape[1], cuadro.shape[0])
+    if caja is None:
+        return cuadro, (0, 0)
+    x1, y1, x2, y2 = caja
+    return np.ascontiguousarray(cuadro[y1:y2, x1:x2]), (x1, y1)
+
+
+def mover_detecciones(dets: list, dx: int, dy: int) -> list:
+    """Pasa las cajas detectadas en el recorte a coordenadas de la imagen completa."""
+    if not (dx or dy):
+        return dets
+    return [Deteccion(d.rol, d.nombre, d.confianza,
+                      (d.caja[0] + dx, d.caja[1] + dy, d.caja[2] + dx, d.caja[3] + dy)) for d in dets]
+
+
+def dentro_de_roi(dets: list, roi, ancho: int, alto: int) -> list:
+    """Solo las detecciones cuyo centro cae dentro de la zona (lo usa el simulador)."""
+    caja = caja_roi(roi, ancho, alto)
+    if caja is None:
+        return dets
+    x1, y1, x2, y2 = caja
+    return [d for d in dets
+            if x1 <= (d.caja[0] + d.caja[2]) / 2 <= x2 and y1 <= (d.caja[1] + d.caja[3]) / 2 <= y2]
+
+
+def dibujar_roi(cuadro: np.ndarray, roi) -> np.ndarray:
+    """Oscurece lo que queda fuera de la zona y la marca con un recuadro amarillo."""
+    caja = caja_roi(roi, cuadro.shape[1], cuadro.shape[0])
+    if caja is None:
+        return cuadro
+    x1, y1, x2, y2 = caja
+    dentro = cuadro[y1:y2, x1:x2].copy()
+    salida = cv2.convertScaleAbs(cuadro, alpha=0.45)
+    salida[y1:y2, x1:x2] = dentro
+    grosor = max(2, round(cuadro.shape[1] / 480))
+    cv2.rectangle(salida, (x1, y1), (x2 - 1, y2 - 1), COLOR_ZONA, grosor)
+    return salida
+
+
 COLOR_ROL = {CAMARA: (200, 120, 30), GOTA: (60, 160, 40), FLUJO: (40, 40, 210), None: (130, 130, 130)}
 
 

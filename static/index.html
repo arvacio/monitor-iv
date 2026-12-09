@@ -104,7 +104,16 @@
               <div id="video-vacio" class="video-vacio">Esperando video…</div>
               <img id="video" alt="Video en vivo de la cámara de goteo con las detecciones del modelo">
               <div id="video-info" class="video-info" hidden></div>
+              <div id="zona-capa" class="zona-capa" hidden><div id="zona-rect" class="zona-rect" hidden></div></div>
             </div>
+            <div class="zona">
+              <p class="pista" id="txt-zona">Zona de análisis: toda la imagen.</p>
+              <div class="zona-botones">
+                <button type="button" class="btn chico" id="btn-zona">Marcar zona</button>
+                <button type="button" class="btn chico" id="btn-quitar-zona" hidden>Usar toda la imagen</button>
+              </div>
+            </div>
+            <p class="mensaje" id="msg-zona" role="status"></p>
             <p class="pista">Las etiquetas se encienden cuando el modelo reconoce eso. El número en cada recuadro (0 a 1) es qué tan seguro está.</p>
           </div>
 

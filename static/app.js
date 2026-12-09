@@ -72,7 +72,8 @@ function mostrarPestana() {
   for (const a of $$(".pestanas a")) {
     a.setAttribute("aria-current", a.hash === "#" + actual ? "page" : "false");
   }
-  if (actual === "suero" || actual === "ajustes") cargarConfig();
+  // El Monitor también la usa (zona de análisis): se carga al abrir la página en cualquier pestaña.
+  if (actual === "suero" || actual === "ajustes" || !cfg) cargarConfig();
   if (actual === "historial") cargarEventos();
   if (actual === "monitor" && ultimoEstado) requestAnimationFrame(() => dibujarGrafica(ultimoEstado));
 }
@@ -195,6 +196,100 @@ function iniciarVideo() {
     setTimeout(() => { img.src = "/video?t=" + Date.now(); }, 2000);
   });
   img.src = "/video";
+}
+
+// ================================================================ zona de análisis (ROI)
+// Se marca arrastrando sobre el video. Se guarda como [x1, y1, x2, y2] en fracciones de la imagen.
+let marcando = false;
+let arrastre = null;  // { area, contenedor, inicio } mientras se arrastra
+
+/** Rectángulo (en pantalla) donde se ve la imagen: el video se ajusta sin deformarse. */
+function areaImagen() {
+  const img = $("#video");
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h || img.style.visibility === "hidden") return null;
+  const c = img.getBoundingClientRect();
+  const escala = Math.min(c.width / w, c.height / h);
+  const ancho = w * escala, alto = h * escala;
+  return { x: c.left + (c.width - ancho) / 2, y: c.top + (c.height - alto) / 2, ancho, alto };
+}
+
+const entre0y1 = (v) => Math.min(1, Math.max(0, v));
+const puntoEnImagen = (ev, a) => [entre0y1((ev.clientX - a.x) / a.ancho), entre0y1((ev.clientY - a.y) / a.alto)];
+
+function pintarZona() {
+  const hay = Array.isArray(cfg && cfg.roi);
+  $("#btn-zona").textContent = marcando ? "Cancelar" : hay ? "Cambiar zona" : "Marcar zona";
+  $("#btn-quitar-zona").hidden = marcando || !hay;
+  $("#zona-capa").hidden = !marcando;
+  $("#txt-zona").textContent = marcando
+    ? "Arrastra sobre el video un rectángulo alrededor de la cámara de goteo, con un poco de margen."
+    : hay ? "Zona de análisis: el recuadro amarillo. El modelo ignora lo que queda afuera (se ve oscuro)."
+      : "Zona de análisis: toda la imagen. Márcala alrededor de la cámara de goteo para ignorar el fondo.";
+}
+
+function modoMarcar(activo) {
+  marcando = activo;
+  arrastre = null;
+  $("#zona-rect").hidden = true;
+  pintarZona();
+}
+
+function dibujarArrastre(a, b) {
+  const { area, contenedor } = arrastre;
+  const r = $("#zona-rect");
+  r.style.left = `${area.x - contenedor.left + Math.min(a[0], b[0]) * area.ancho}px`;
+  r.style.top = `${area.y - contenedor.top + Math.min(a[1], b[1]) * area.alto}px`;
+  r.style.width = `${Math.abs(b[0] - a[0]) * area.ancho}px`;
+  r.style.height = `${Math.abs(b[1] - a[1]) * area.alto}px`;
+  r.hidden = false;
+}
+
+async function guardarZona(roi) {
+  const ok = await guardar({ roi }, $("#msg-zona"),
+    roi.length ? "Zona guardada: el modelo solo analiza el recuadro amarillo." : "Listo: se analiza toda la imagen.");
+  if (ok) modoMarcar(false);
+  else $("#zona-rect").hidden = true;
+}
+
+function iniciarZona() {
+  const capa = $("#zona-capa");
+  pintarZona();
+  $("#btn-zona").addEventListener("click", () => {
+    if (!marcando && !areaImagen()) {
+      mensaje($("#msg-zona"), "Espera a que aparezca el video para marcar la zona.", "error");
+      return;
+    }
+    mensaje($("#msg-zona"), "");
+    modoMarcar(!marcando);
+  });
+  $("#btn-quitar-zona").addEventListener("click", () => guardarZona([]));
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && marcando) modoMarcar(false); });
+
+  capa.addEventListener("pointerdown", (ev) => {
+    const area = areaImagen();
+    if (!area) return;
+    arrastre = { area, contenedor: capa.getBoundingClientRect(), inicio: puntoEnImagen(ev, area) };
+    capa.setPointerCapture(ev.pointerId);
+    dibujarArrastre(arrastre.inicio, arrastre.inicio);
+  });
+  capa.addEventListener("pointermove", (ev) => {
+    if (arrastre) dibujarArrastre(arrastre.inicio, puntoEnImagen(ev, arrastre.area));
+  });
+  capa.addEventListener("pointerup", (ev) => {
+    if (!arrastre) return;
+    const a = arrastre.inicio, b = puntoEnImagen(ev, arrastre.area);
+    arrastre = null;
+    const roi = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+      .map((v) => +v.toFixed(4));
+    if (roi[2] - roi[0] < 0.05 || roi[3] - roi[1] < 0.05) {
+      $("#zona-rect").hidden = true;
+      mensaje($("#msg-zona"), "La zona es muy pequeña: arrastra un rectángulo más grande.", "error");
+      return;
+    }
+    guardarZona(roi);
+  });
+  capa.addEventListener("pointercancel", () => { arrastre = null; $("#zona-rect").hidden = true; });
 }
 
 // ================================================================ gráfica
@@ -425,6 +520,8 @@ function pintarConfig() {
   $("#in-persist").value = cfg.persistencia_flujo;
   $("#in-ausencia").value = cfg.ausencia_camara;
   $("#in-repetir").value = cfg.repetir_alerta;
+
+  pintarZona();
 }
 
 async function guardar(cambios, elMensaje, textoOk) {
@@ -700,5 +797,6 @@ setInterval(() => { if (pestanaActual() === "historial") cargarEventos(); }, 300
 // ================================================================ arranque
 mostrarPestana();
 iniciarVideo();
+iniciarZona();
 actualizar();
 pintarResultado();

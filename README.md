@@ -148,6 +148,27 @@ como graban muchos celulares.
 - Los videos se guardan en la carpeta `videos/` de la app. Se borran con el botón **Borrar**
   (no se puede borrar el que se está usando).
 
+## Zona de análisis (ROI)
+
+Sirve para que el modelo mire solo la cámara de goteo e ignore el fondo: reflejos, la bolsa, la
+manguera o personas que pasan. Así no cuenta gotas falsas ni da alarmas de flujo continuo por
+algo que está fuera de la cámara de goteo.
+
+En **Monitor**, bajo el video, pulsa **Marcar zona** y arrastra un rectángulo alrededor de la
+cámara de goteo con un poco de margen. Funciona con el mouse y con el dedo. La zona queda como un
+recuadro amarillo y lo de afuera se ve oscuro. **Usar toda la imagen** la quita. Si mueves la
+cámara, vuelve a marcarla: si la cámara de goteo queda fuera, saldrá el aviso *Cámara de goteo no
+visible*.
+
+Solo el pedazo dentro de la zona entra al modelo, así que la cámara de goteo se ve más grande.
+Con los videos de prueba del equipo, recortar contó tantas gotas o más que tapar el fondo de negro,
+y tapar hacía que el modelo dejara de reconocer la cámara de goteo. La zona no corrige los dobles
+conteos ni las gotas que el modelo no ve dentro de la cámara de goteo.
+
+También se puede cambiar con la API: `POST /api/config` con `{"roi": [x1, y1, x2, y2]}`, en
+fracciones de la imagen (0 a 1, esquina superior izquierda y esquina inferior derecha). Con
+`{"roi": []}` se vuelve a usar toda la imagen. La idea original es de Adrian Rios Ramos.
+
 ## API REST
 
 Otra app (por ejemplo, una app móvil) puede leer los mismos datos:
@@ -155,7 +176,7 @@ Otra app (por ejemplo, una app móvil) puede leer los mismos datos:
 | Método | Ruta | Qué hace |
 |---|---|---|
 | GET | `/api/estado` | Nivel, ritmo, objetivo, segundos sin gotas, detecciones y alertas activas |
-| GET / POST | `/api/config` | Leer o cambiar la configuración (JSON parcial) |
+| GET / POST | `/api/config` | Leer o cambiar la configuración (JSON parcial; incluye la zona `roi`) |
 | POST | `/api/control/{pausar\|reanudar\|reiniciar}` | Controles del monitor |
 | POST | `/api/notificacion-prueba` | Envía una notificación de prueba |
 | GET | `/api/eventos`, `/api/eventos.csv` | Historial |
@@ -178,6 +199,9 @@ La documentación interactiva está en <http://localhost:8000/docs>.
   y que la página pida el CSS y el JavaScript con una huella para que el navegador no use copias viejas.
 - `tests/test_video.py`: reproducción de videos a velocidad real (también de ritmo variable si hay
   `ffmpeg` instalado), repetición, fin del video y la API para subir y borrar.
+- `tests/test_dispositivo.py`: elección del procesador (GPU si la hay, si no CPU).
+- `tests/test_roi.py`: la zona de análisis (recorte, coordenadas, dibujo, validación y su efecto
+  con el simulador).
 
 Las pruebas usan una configuración y una carpeta de videos temporales: no tocan las suyas.
 

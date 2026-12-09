@@ -32,6 +32,8 @@ PREDETERMINADA = {
     "persistencia_flujo": 2.0,
     "ausencia_camara": 3.0,
     "repetir_alerta": 60.0,
+    # Zona de análisis (ROI): [x1, y1, x2, y2] en fracciones de la imagen; None = toda la imagen
+    "roi": None,
 }
 
 # Claves que también son parámetros de la lógica de alertas.
@@ -57,6 +59,9 @@ class Config:
                 pass  # archivo dañado: se usan los valores predeterminados
         if datos["dispositivo"] != "cpu":
             datos["dispositivo"] = "gpu"  # versiones anteriores guardaban "", "0" o "1"
+        roi = datos["roi"]
+        if not (isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi)):
+            datos["roi"] = None  # editada a mano con un formato que no sirve: toda la imagen
         cfg = cls(datos)
         if not datos["ntfy_tema"]:
             # Un nombre difícil de adivinar: en ntfy.sh, quien conoce el tema puede leer los avisos.

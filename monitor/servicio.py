@@ -9,7 +9,8 @@ from typing import Optional
 import cv2
 
 from .config import PARAMETROS_LOGICA, REINICIAN_FUENTE, VIDEOS, Config, ruta_modelo
-from .fuentes import ArchivoVideo, Camara, DetectorYolo, Simulador, dibujar_detecciones
+from .fuentes import (ArchivoVideo, Camara, DetectorYolo, Simulador, dentro_de_roi, dibujar_detecciones,
+                      dibujar_roi, mover_detecciones, recortar_roi)
 from .logica import MonitorGoteo, Parametros
 from .notificador import Notificador
 
@@ -120,12 +121,14 @@ class Servicio:
         fallos = 0
         try:
             while not parar.is_set():
+                roi = self.config["roi"]  # zona de análisis; se lee en cada imagen: cambia al instante
                 if simulador is not None:
                     r = simulador.siguiente()
                     if r is None:
                         parar.wait(0.1)
                         continue
                     cuadro, t, dets = r
+                    dets = dentro_de_roi(dets, roi, cuadro.shape[1], cuadro.shape[0])
                 else:
                     r = camara.leer(n)
                     if r is None:
@@ -134,7 +137,9 @@ class Servicio:
                         continue
                     cuadro, t, n = r
                     try:
-                        dets = detector.detectar(cuadro, self.config["confianza"], self.config["tamano_imagen"])
+                        recorte, (dx, dy) = recortar_roi(cuadro, roi)
+                        dets = detector.detectar(recorte, self.config["confianza"], self.config["tamano_imagen"])
+                        dets = mover_detecciones(dets, dx, dy)
                         fallos = 0
                         self.error = None
                     except Exception as e:
@@ -145,13 +150,13 @@ class Servicio:
                 if parar.is_set():
                     break
                 self.monitor.procesar_cuadro({d.rol for d in dets if d.rol}, t=t)
-                self._publicar(cuadro, dets)
+                self._publicar(cuadro, dets, roi)
         finally:
             if camara is not None:
                 camara.cerrar()
 
-    def _publicar(self, cuadro, dets) -> None:
-        img = dibujar_detecciones(cuadro.copy(), dets)
+    def _publicar(self, cuadro, dets, roi=None) -> None:
+        img = dibujar_detecciones(dibujar_roi(cuadro.copy(), roi), dets)
         alto, ancho = img.shape[:2]
         if ancho > 960:  # más liviano para el celular
             img = cv2.resize(img, (960, int(alto * 960 / ancho)))
